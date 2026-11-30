@@ -278,21 +278,7 @@ NUXT_PUBLIC_USE_MOCK=true
 
 ---
 
-## ۵. زمان‌بندی و ایستگاه‌های تحویل (۱۰ روزه)
-
-- **ایستگاه ۱ (تا شنبه شب — ۷۲ ساعت بعد از چهارشنبه):**
-  - شیبان (`db`): تحویل `schema.sql` و `seed.sql` تست‌شده روی MySQL ← PR به `main`.
-  - پارسا (`backend`): ساختار پوشه `backend/` + `.env.example` + `requirements.txt` + ۳ اندپوینت Auth (`/register`, `/login`, `/me`) + CORS روی برنچ `backend`.
-  - مرتضی (`frontend`): ساختار Nuxt 3 + `.sass` خالص + `mockData.ts` + صفحه اصلی فروشگاه (`/`) روی برنچ `frontend`.
-- **ایستگاه ۲ (تا سه‌شنبه شب):**
-  - پارسا: تکمیل هر ۱۱ اندپوینت وصل به دیتابیس شیبان + تست کامل در `/docs` ← PR به `main`.
-  - مرتضی: تکمیل صفحات `/products/[id]`، `/auth` و `/account` با `mockData`.
-- **ایستگاه ۳ (چهارشنبه تا جمعه — روز اتصال و QA):**
-  - `git pull origin main`، تغییر `NUXT_PUBLIC_USE_MOCK=false`، تست امنیتی (RBAC/IDOR/قیمت سرور/حذف `409`) و تحویل نسخه `v1.0`.
-
----
-
-## ۶. نقشهٔ شماتیک جریان سیستم
+## ۵. نقشهٔ شماتیک جریان سیستم
 
 ```mermaid
 flowchart LR
