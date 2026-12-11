@@ -1,0 +1,6 @@
+# خروجی Nuxt و وابستگی‌های نصب‌شده نباید وارد نسخه‌بندی شوند.
+.nuxt
+.output
+node_modules
+dist
+.env
