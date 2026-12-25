@@ -1,6 +1,6 @@
 import type { Product, ProductCategory } from '~/types/store'
 
-// برچسب‌های فارسی و slugهای API در یک map می‌مانند تا فیلترها پراکنده نشوند.
+// Keep Persian display labels beside their API slugs so filter labels stay consistent.
 export const categoryLabels: Record<ProductCategory | 'all', string> = {
   all: 'همه محصولات',
   keyboard: 'کیبورد',
@@ -9,7 +9,7 @@ export const categoryLabels: Record<ProductCategory | 'all', string> = {
   accessory: 'لوازم جانبی',
 }
 
-// این شش رکورد همان ساختار پاسخ GET /api/products را دارند.
+// Seed records match the GET /api/products response shape for local development and prerendering.
 export const initialProducts: Product[] = [
   {
     id: 1,
@@ -67,7 +67,7 @@ export const initialProducts: Product[] = [
   },
 ]
 
-// ترتیب دسته‌ها در فیلترها مطابق گزینه‌های رسمی دیتابیس نگه داشته می‌شود.
+// Filter order follows the category values accepted by the API and database.
 export const productCategories: ProductCategory[] = [
   'keyboard',
   'headphone',

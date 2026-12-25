@@ -1,5 +1,5 @@
 <template>
-  <!-- Nuxt مسیر جاری را داخل layout مشترک قرار می‌دهد و مسیریابی را مدیریت می‌کند. -->
+  <!-- Keep the active route inside Nuxt's shared layout and router outlet. -->
   <NuxtLayout>
     <NuxtPage />
   </NuxtLayout>

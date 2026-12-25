@@ -1,5 +1,5 @@
 <script setup lang="ts">
-// هر فرم تنها فیلدهای مجاز قرارداد را می‌فرستد؛ نقش ثبت‌نام هرگز از فرم نمی‌آید.
+// Send only contract-approved fields; the client never chooses a role during registration.
 import type { LoginInput, RegisterInput, User } from '~/types/store'
 
 useSeoMeta({ title: 'ورود و ثبت‌نام — NexaGear', description: 'ورود به حساب یا ثبت‌نام در فروشگاه NexaGear' })
@@ -15,11 +15,12 @@ const successMessage = ref('')
 const loginForm = reactive<LoginInput>({ email: '', password: '' })
 const registerForm = reactive<RegisterInput>({ name: '', email: '', password: '' })
 
+// Use a small client-side format check before submitting; server validation is still required.
 function isEmail(value: string): boolean {
   return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value)
 }
 
-// محدودیت‌های نام/ایمیل با VARCHAR قرارداد و حداقل رمز با طرح فرم preview هماهنگ‌اند.
+// Align client feedback with contract field limits and the registration form's password minimum.
 function validateForm(): string {
   if (mode.value === 'login') {
     if (!isEmail(loginForm.email) || loginForm.email.length > 150 || !loginForm.password) {
@@ -44,6 +45,7 @@ async function submit(): Promise<void> {
   busy.value = true
   try {
     if (mode.value === 'register') {
+      // Registration does not sign in implicitly; ask the user to authenticate afterward.
       await api.register({
         name: registerForm.name.trim(),
         email: registerForm.email.trim(),
@@ -56,6 +58,7 @@ async function submit(): Promise<void> {
     }
     const result = await api.login({ email: loginForm.email.trim(), password: loginForm.password })
     user.value = result.user
+    // Use a slash-prefixed redirect value; fall back to the account page for other query shapes.
     const requestedPath = typeof route.query.redirect === 'string' ? route.query.redirect : '/account'
     await router.push(requestedPath.startsWith('/') ? requestedPath : '/account')
   } catch (error) {
@@ -66,6 +69,7 @@ async function submit(): Promise<void> {
 }
 
 onMounted(async () => {
+  // Populate the shared header/account state when a valid session already exists.
   user.value = await api.currentUser()
 })
 </script>
@@ -76,6 +80,7 @@ onMounted(async () => {
       <span class="eyebrow"><span class="eyebrow-dot"></span> حساب NexaGear</span>
       <h1>خوش برگشتی،<br /><span>انتخاب‌گر.</span></h1>
       <p>وارد شو تا وضعیت سفارش‌هایت را ببینی یا برای خودت حساب تازه بسازی.</p>
+      <!-- Demo credentials are intentionally hidden when the real API is enabled. -->
       <div v-if="api.mockEnabled" class="demo-hint">
         <strong>حساب‌های آزمایشی Mock</strong>
         <span>مدیر: admin@nexagear.ir / admin123</span>
@@ -84,6 +89,7 @@ onMounted(async () => {
     </div>
 
     <form class="panel auth-card" @submit.prevent="submit">
+      <!-- Switching modes reuses the same card while keeping separate typed form models. -->
       <div class="auth-switch" role="tablist" aria-label="انتخاب ورود یا ثبت‌نام">
         <button type="button" :class="{ active: mode === 'login' }" @click="mode = 'login'; errorMessage = ''; successMessage = ''">ورود</button>
         <button type="button" :class="{ active: mode === 'register' }" @click="mode = 'register'; errorMessage = ''; successMessage = ''">ثبت‌نام</button>

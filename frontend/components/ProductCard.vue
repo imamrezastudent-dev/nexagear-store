@@ -1,10 +1,11 @@
 <script setup lang="ts">
-// کارت قابل‌استفادهٔ مجدد، دادهٔ قرارداد را می‌گیرد و به مسیر پویای جزئیات پیوند می‌دهد.
+// Reusable product card that links the contract-shaped record to its detail route.
 import type { Product } from '~/types/store'
 import { categoryLabels } from '~/data/mockData'
 
 defineProps<{ product: Product }>()
 
+// Format toman prices with Persian digits and locale-appropriate grouping.
 function formatPrice(price: number): string {
   return new Intl.NumberFormat('fa-IR').format(price)
 }
@@ -12,6 +13,7 @@ function formatPrice(price: number): string {
 
 <template>
   <article class="product-card">
+    <!-- Make the card content a single navigation target while retaining an accessible name. -->
     <NuxtLink :to="`/products/${product.id}`" :aria-label="`جزئیات ${product.title}`">
       <ProductArtwork :category="product.category" :label="`تصویرسازی ${product.title}`" />
       <div class="card-body">

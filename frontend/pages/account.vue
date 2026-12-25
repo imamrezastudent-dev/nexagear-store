@@ -1,5 +1,5 @@
 <script setup lang="ts">
-// این صفحه کاربر عادی را به سفارش‌های خودش و ادمین را به ابزارهای مدیریتی هدایت می‌کند.
+// Separate customer order access from administrator catalog and order-management tools.
 import type { Order, OrderStatus, Product, ProductCategory, ProductInput, User } from '~/types/store'
 import { categoryLabels, productCategories } from '~/data/mockData'
 
@@ -32,11 +32,12 @@ const statusLabels: Record<OrderStatus, string> = {
   canceled: 'لغوشده',
 }
 
-// فیلتر در رابط انجام می‌شود؛ endpoint همچنان همهٔ سفارش‌های مجاز ادمین را می‌دهد.
+// Filter the already-authorized order list locally; the endpoint still returns all permitted orders.
 const visibleOrders = computed(() => selectedStatus.value === 'all'
   ? orders.value
   : orders.value.filter((order) => order.status === selectedStatus.value))
 
+// Use the Persian locale for prices while keeping the numeric API value unchanged.
 function formatPrice(price: number): string {
   return new Intl.NumberFormat('fa-IR').format(price)
 }
@@ -45,6 +46,7 @@ async function loadOrders(): Promise<void> {
   loading.value = true
   errorMessage.value = ''
   try {
+    // The API method is selected by the signed-in user's role; the server remains authoritative.
     orders.value = user.value?.role === 'admin' ? await api.allOrders() : await api.myOrders()
   } catch (error) {
     errorMessage.value = error instanceof Error ? error.message : 'دریافت سفارش‌ها ناموفق بود.'
@@ -53,6 +55,7 @@ async function loadOrders(): Promise<void> {
   }
 }
 
+// Load the complete catalog for the administrator's product-management panel.
 async function loadProducts(): Promise<void> {
   productsLoading.value = true
   errorMessage.value = ''
@@ -65,6 +68,7 @@ async function loadProducts(): Promise<void> {
   }
 }
 
+// Persist a status transition and reload the visible order data after success.
 async function changeStatus(order: Order, status: OrderStatus): Promise<void> {
   pendingOrderId.value = order.id
   errorMessage.value = ''
@@ -78,7 +82,7 @@ async function changeStatus(order: Order, status: OrderStatus): Promise<void> {
   }
 }
 
-// فیلدهای فرم با طول ستون‌های دیتابیس و URL تصویر اعتبارسنجی اولیه می‌شوند.
+// Validate client input for usability; the backend must enforce the same constraints.
 function validateProduct(): string {
   if (productForm.title.trim().length < 2 || productForm.title.trim().length > 150) {
     return 'عنوان محصول باید بین ۲ تا ۱۵۰ نویسه باشد.'
@@ -116,6 +120,7 @@ async function addProduct(): Promise<void> {
   }
 }
 
+// Confirm destructive actions before asking the API to remove a catalog entry.
 async function removeProduct(product: Product): Promise<void> {
   if (!window.confirm(`محصول «${product.title}» حذف شود؟`)) return
   productMessage.value = ''
@@ -128,6 +133,7 @@ async function removeProduct(product: Product): Promise<void> {
   }
 }
 
+// Clear both the API session and shared user state before returning to authentication.
 async function signOut(): Promise<void> {
   api.clearSession()
   user.value = null
@@ -136,6 +142,7 @@ async function signOut(): Promise<void> {
 
 onMounted(async () => {
   try {
+    // Resolve the session before choosing endpoints or showing role-specific controls.
     user.value = await api.currentUser()
     if (!user.value) {
       await router.replace('/auth?redirect=%2Faccount')
@@ -152,6 +159,7 @@ onMounted(async () => {
 
 <template>
   <section class="account-page">
+    <!-- Show account identity and the role-specific page context above all panels. -->
     <div class="admin-top">
       <div>
         <span class="eyebrow"><span class="eyebrow-dot"></span> فضای شخصی / {{ user?.role === 'admin' ? 'مدیریت' : 'حساب' }}</span>
@@ -168,12 +176,14 @@ onMounted(async () => {
     <p v-if="errorMessage" class="form-error" role="alert">{{ errorMessage }}</p>
 
     <template v-if="user?.role === 'admin'">
+      <!-- Admin tabs switch between product maintenance and order operations. -->
       <div class="account-tabs" role="tablist" aria-label="بخش مدیریت">
         <button :class="{ active: activeTab === 'orders' }" @click="activeTab = 'orders'">سفارش‌ها</button>
         <button :class="{ active: activeTab === 'products' }" @click="activeTab = 'products'">کاتالوگ محصولات</button>
       </div>
 
       <div v-if="activeTab === 'products'" class="admin-grid">
+        <!-- Product writes are submitted through the shared API composable. -->
         <aside class="panel add-product">
           <div class="card-heading"><h2>افزودن محصول</h2><span class="tag">ادمین</span></div>
           <form class="product-form" @submit.prevent="addProduct">
@@ -195,6 +205,7 @@ onMounted(async () => {
           <div class="admin-footer-note"><span class="method post">POST</span> <code>/api/products</code> · فقط ادمین</div>
         </aside>
 
+        <!-- The product table and feedback states mirror the catalog's current API result. -->
         <section class="panel data-panel" aria-labelledby="products-heading">
           <div class="card-heading"><div><h2 id="products-heading">کاتالوگ محصولات</h2><p>{{ products.length }} محصول در فهرست</p></div></div>
           <FeedbackState v-if="productsLoading" kind="loading" title="در حال دریافت محصولات" />
@@ -216,6 +227,7 @@ onMounted(async () => {
         </section>
       </div>
 
+      <!-- Admin order controls operate only on the list returned by the admin endpoint. -->
       <section v-else class="panel data-panel" aria-labelledby="orders-heading">
         <div class="card-heading order-heading">
           <div><h2 id="orders-heading">سفارش‌های ثبت‌شده</h2><p>مبلغ نهایی به تومان · وضعیت توسط ادمین قابل‌تغییر است</p></div>
@@ -257,6 +269,7 @@ onMounted(async () => {
     </template>
 
     <section v-else-if="user" class="panel data-panel user-orders" aria-labelledby="my-orders-heading">
+      <!-- Customer views contain only the current account's orders returned by the API. -->
       <div class="card-heading"><div><h2 id="my-orders-heading">سفارش‌های من</h2><p>فقط سفارش‌های همین حساب نمایش داده می‌شوند.</p></div></div>
       <FeedbackState v-if="loading" kind="loading" title="در حال دریافت سفارش‌ها" />
       <FeedbackState v-else-if="!orders.length" kind="empty" title="هنوز سفارشی ثبت نکرده‌اید" message="از ویترین محصولی انتخاب کنید تا اولین سفارش خود را ثبت کنید.">

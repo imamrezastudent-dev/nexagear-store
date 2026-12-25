@@ -11,11 +11,12 @@ import type {
 } from '~/types/store'
 import { initialProducts } from '~/data/mockData'
 
-// رکورد داخلی Mock رمز را برای تطبیق ورود نگه می‌دارد؛ رمز به پاسخ UI نشت نمی‌کند.
+// Keep the mock-only password digest internal so it never reaches UI-facing user objects.
 interface MockUser extends User {
   password_digest: string
 }
 
+// Persist one local state snapshot for mock accounts, catalog, orders, and generated IDs.
 interface MockState {
   users: MockUser[]
   products: Product[]
@@ -28,7 +29,7 @@ const dataKey = 'nexagear.mock.v2'
 const tokenKey = 'nexagear.access-token'
 const userKey = 'nexagear.user'
 
-// کد HTTP به composable اجازه می‌دهد فقط نشست 401 را پاک کند، نه خطای شبکه را.
+// Preserve the HTTP status so callers can distinguish an expired session from network errors.
 class ApiRequestError extends Error {
   constructor(message: string, readonly statusCode: number | undefined) {
     super(message)
@@ -36,7 +37,7 @@ class ApiRequestError extends Error {
   }
 }
 
-// گذرواژهٔ Mock به‌صورت digest ذخیره می‌شود؛ این کار آن را به احراز هویت واقعی تبدیل نمی‌کند.
+// Seed local demo accounts and clone fixtures so edits do not mutate the exported constants.
 function makeInitialState(): MockState {
   return {
     users: [
@@ -50,7 +51,7 @@ function makeInitialState(): MockState {
   }
 }
 
-// این digest فقط برای نمونهٔ محلی است؛ SHA-256 مرورگری جایگزین bcrypt سمت سرور نیست.
+// This browser-side digest is only for the local mock; it is not production password storage.
 async function passwordDigest(password: string): Promise<string> {
   if (!globalThis.crypto?.subtle) return reject('قابلیت رمزنگاری مرورگر برای حالت Mock در دسترس نیست.')
   const bytes = new TextEncoder().encode(password)
@@ -58,7 +59,7 @@ async function passwordDigest(password: string): Promise<string> {
   return Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, '0')).join('')
 }
 
-// این guard هم مانع دسترسی SSR به localStorage می‌شود و هم دادهٔ خراب را تشخیص می‌دهد.
+// Avoid localStorage during SSR and validate persisted JSON before trusting its top-level shape.
 function readState(): MockState {
   if (!import.meta.client) return makeInitialState()
   const saved = localStorage.getItem(dataKey)
@@ -81,7 +82,7 @@ function readState(): MockState {
   return makeInitialState()
 }
 
-// خطای نوشتن ذخیره‌سازی را پنهان نمی‌کنیم تا رابط موفقیت کاذب نشان ندهد.
+// Surface storage failures instead of letting the UI report a change that was not persisted.
 function writeState(state: MockState): void {
   if (!import.meta.client) return
   try {
@@ -92,16 +93,18 @@ function writeState(state: MockState): void {
   }
 }
 
-// تابع کوتاه‌شده، خطاهای Mock را به‌جای خروج موفقیت‌آمیز ناقص صریح می‌کند.
+// Keep mock validation failures explicit rather than returning success-shaped fallback values.
 function reject(message: string): never {
   throw new Error(message)
 }
 
 function toPublicUser(user: MockUser): User {
+  // Remove the private digest before returning the account through the public API shape.
   const { password_digest: _passwordDigest, ...safeUser } = user
   return safeUser
 }
 
+// URLSearchParams handles escaping and omits empty filters from the request URL.
 function makeQuery(filters: { search?: string; category?: ProductCategory }): string {
   const query = new URLSearchParams()
   if (filters.search?.trim()) query.set('search', filters.search.trim())
@@ -112,10 +115,11 @@ function makeQuery(filters: { search?: string; category?: ProductCategory }): st
 
 export function useStoreApi() {
   const config = useRuntimeConfig()
+  // Runtime config selects either the local browser mock or the real HTTP service.
   const mockEnabled = String(config.public.useMock).toLowerCase() === 'true'
   const baseUrl = String(config.public.apiBase).replace(/\/+$/, '')
 
-  // درخواست واقعی با همان توکن ورود و قالب detail خطای SPEC کار می‌کند.
+  // Route real requests through one helper so auth headers and API error messages stay consistent.
   async function request<T>(
     path: string,
     options: { method?: 'POST' | 'DELETE' | 'PATCH'; body?: Record<string, string | number> } = {},
@@ -142,12 +146,14 @@ export function useStoreApi() {
     }
   }
 
+  // Read browser-only session state without accessing localStorage during server rendering.
   function signedInMockUser(): MockUser | undefined {
     if (!import.meta.client) return undefined
     const id = localStorage.getItem(userKey)
     return readState().users.find((user) => String(user.id) === id)
   }
 
+  // Mock role checks only shape the demo UI; a real backend must enforce authorization itself.
   function requireMockUser(requiredRole?: User['role']): MockUser {
     const user = signedInMockUser()
     if (!user) return reject('برای ادامه ابتدا وارد حساب خود شوید.')
@@ -167,6 +173,7 @@ export function useStoreApi() {
     localStorage.removeItem(userKey)
   }
 
+  // Registration uses the server contract in production and stores a local demo account in Mock.
   async function register(input: RegisterInput): Promise<User> {
     if (!mockEnabled) {
       return request<User>('/auth/register', {
@@ -190,6 +197,7 @@ export function useStoreApi() {
     return toPublicUser(user)
   }
 
+  // Login returns the same response shape in both modes and persists the resulting session.
   async function login(input: LoginInput): Promise<LoginResponse> {
     if (!mockEnabled) {
       const result = await request<LoginResponse>('/auth/login', {
@@ -213,6 +221,7 @@ export function useStoreApi() {
     return result
   }
 
+  // Resolve the authenticated account; only an HTTP 401 invalidates a real API session.
   async function currentUser(): Promise<User | null> {
     if (!import.meta.client) return null
     if (!mockEnabled) {
@@ -230,6 +239,7 @@ export function useStoreApi() {
     return user ? toPublicUser(user) : null
   }
 
+  // Apply identical optional filters to either the HTTP endpoint or the local fixture list.
   async function listProducts(filters: { search?: string; category?: ProductCategory } = {}): Promise<Product[]> {
     if (!mockEnabled) return request<Product[]>(`/products${makeQuery(filters)}`)
     const search = filters.search?.trim().toLocaleLowerCase('fa')
@@ -241,12 +251,14 @@ export function useStoreApi() {
     })
   }
 
+  // Fetch one product by ID, preserving the API's not-found behavior in Mock mode.
   async function getProduct(id: number): Promise<Product> {
     if (!mockEnabled) return request<Product>(`/products/${id}`)
     const product = readState().products.find((item) => item.id === id)
     return product ?? reject('محصول موردنظر پیدا نشد.')
   }
 
+  // Keep the outbound payload limited to fields accepted by the product creation endpoint.
   async function createProduct(input: ProductInput): Promise<Product> {
     if (!mockEnabled) {
       return request<Product>('/products', {
@@ -272,6 +284,7 @@ export function useStoreApi() {
     return product
   }
 
+  // Mirror the backend restriction that prevents deleting products referenced by orders.
   async function deleteProduct(id: number): Promise<{ message: string }> {
     if (!mockEnabled) return request<{ message: string }>(`/products/${id}`, { method: 'DELETE' })
     requireMockUser('admin')
@@ -286,6 +299,7 @@ export function useStoreApi() {
     return { message: 'محصول با موفقیت حذف شد' }
   }
 
+  // Derive totals and ownership from trusted mock state rather than from a client payload.
   async function createOrder(productId: number, quantity: number): Promise<Order> {
     if (!mockEnabled) {
       return request<Order>('/orders', { method: 'POST', body: { product_id: productId, quantity } })
@@ -313,6 +327,7 @@ export function useStoreApi() {
     return order
   }
 
+  // Return only the current user's orders and omit the mock-only owner field.
   async function myOrders(): Promise<Order[]> {
     if (!mockEnabled) return request<Order[]>('/orders/my')
     const user = requireMockUser()
@@ -321,12 +336,14 @@ export function useStoreApi() {
       .map(({ owner_id: _ownerId, ...order }) => order)
   }
 
+  // Restrict the complete order list to the mock administrator.
   async function allOrders(): Promise<Order[]> {
     if (!mockEnabled) return request<Order[]>('/orders')
     requireMockUser('admin')
     return readState().orders.map(({ owner_id: _ownerId, ...order }) => order)
   }
 
+  // Update status through the shared endpoint contract and keep owner_id private in Mock mode.
   async function setOrderStatus(id: number, status: OrderStatus): Promise<Order> {
     if (!mockEnabled) {
       return request<Order>(`/orders/${id}/status`, { method: 'PATCH', body: { status } })

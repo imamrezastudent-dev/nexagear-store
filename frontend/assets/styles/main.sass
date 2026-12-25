@@ -1,4 +1,4 @@
-// متغیرهای سراسری رنگ و اندازه، زبان بصری سبز زیتونی preview را حفظ می‌کنند.
+// Design tokens keep the olive-and-lime visual language consistent across every route.
 :root
   color-scheme: light
   --paper: #f7f6f1
@@ -16,7 +16,7 @@
   --shadow: 0 18px 46px rgb(23 36 31 / 7%)
   font-family: Tahoma, "Segoe UI", sans-serif
 
-// box-sizing سراسری اندازه‌گیری عرض کارت‌ها و فرم‌های responsive را قابل‌پیش‌بینی می‌کند.
+// Border-box sizing makes declared component widths include padding and borders.
 *
   box-sizing: border-box
 
@@ -50,7 +50,7 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
   outline: 3px solid #9ab84c
   outline-offset: 3px
 
-// پوستهٔ مرکزی ۱۱۲۰ پیکسلی فاصلهٔ لبه را در نمایشگرهای بزرگ و کوچک تنظیم می‌کند.
+// Shared page frame: cap desktop width while preserving a fixed gutter on smaller screens.
 .shell
   width: min(1120px, calc(100% - 64px))
   margin-inline: auto
@@ -63,6 +63,7 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 #main-content
   flex: 1
 
+// Shared brand, navigation, and button primitives used throughout the site.
 .topbar
   position: relative
   z-index: 1
@@ -167,6 +168,7 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 .muted
   color: var(--muted)
 
+// Reusable section heading and API-method badges for endpoint-oriented UI notes.
 .section-heading
   display: flex
   align-items: end
@@ -184,7 +186,7 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
   color: var(--muted)
   font-size: 12px
 
-// این برچسب API در پیش‌نمایش، رابطهٔ رابط و endpoint متناظر را نشان می‌دهد.
+// API notes visually associate a screen or action with its corresponding endpoint.
 .api-note
   display: flex
   align-items: center
@@ -261,7 +263,7 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
   font-size: 10px
   font-weight: 700
 
-// رنگ وضعیت‌های سفارش در حساب کاربر، پیگیری و پنل ادمین یکسان است.
+// Shared order-status badges keep account, tracking, and admin views visually aligned.
 .status
   display: inline-flex
   align-items: center
@@ -323,7 +325,7 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
   border-radius: var(--radius-md)
   background: var(--surface)
 
-// تصویرسازی وسیله‌ها با CSS سبک preview ساخته می‌شود؛ وابستگی تصویری اجباری نداریم.
+// Category artwork is composed from CSS shapes, avoiding a required remote illustration asset.
 .product-art, .order-art
   position: relative
   display: grid
@@ -457,7 +459,7 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
   background: rgb(255 255 255 / 35%)
   content: ""
 
-// ساختار قهرمان صفحه، دو ستون و نقش تصویری CSS مشابه فایل index پیش‌نمایش دارد.
+// Home-page hero and catalog: decorative keyboard artwork is built entirely from CSS.
 .home-hero
   display: grid
   min-height: 390px
@@ -736,7 +738,7 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
   color: var(--muted)
   font-size: 9px
 
-// حالت‌های خالی، خطا و بارگیری به‌جای فضای خالی مبهم پیام قابل‌فهم دارند.
+// Shared loading, empty, and error presentation prevents ambiguous blank sections.
 .feedback-state
   display: grid
   min-height: 180px
@@ -810,7 +812,7 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 .success-box a
   font-weight: 700
 
-// جزئیات محصول با گالری، دادهٔ قرارداد و فرم تک‌سفارش نمایش داده می‌شود.
+// Product detail layout, contract metadata, and single-item order controls.
 .breadcrumb
   display: flex
   align-items: center
@@ -1003,7 +1005,7 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
   flex-wrap: wrap
   margin-top: 18px
 
-// فرم ورود/ثبت‌نام و وضعیت سفارش در breakpointهای preview بازچینی می‌شوند.
+// Authentication form layout and optional local-demo account hint.
 .auth-page
   display: grid
   min-height: 620px
@@ -1092,7 +1094,7 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
   font-size: 8px
   direction: ltr
 
-// سربرگ مدیریت، جدول و فرم افزودن با همان فاصله‌های کارت پیش‌نمایش ساخته می‌شوند.
+// Account and administration surfaces share panels, forms, tables, and action buttons.
 .account-page, .tracking-page
   padding-block: 34px 15px
 
@@ -1310,7 +1312,7 @@ tbody tr:last-child td
 .user-orders .button-primary
   padding: 0 15px
 
-// صفحهٔ پیگیری، مشخصات را صرفاً پس از احراز مالک سفارش نمایش می‌دهد.
+// Tracking layout presents order details only after the page has found an accessible order.
 .track-intro
   display: flex
   align-items: end
@@ -1522,7 +1524,7 @@ tbody tr:last-child td
   overflow-wrap: anywhere
   font-size: 9px
 
-// در ۸۰۰px چینش دو ستونه حفظ می‌شود و در موبایل ۳۹۰px به یک ستون می‌رسد.
+// Tablet breakpoint: retain paired columns where possible and stack admin panels.
 @media (max-width: 800px)
   .home-hero
     min-height: auto
@@ -1559,6 +1561,7 @@ tbody tr:last-child td
   .product-form .button-primary
     width: auto
 
+// Mobile breakpoint: compact navigation and stack page layouts for narrow viewports.
 @media (max-width: 600px)
   .shell
     width: min(100% - 36px, 480px)
@@ -1734,6 +1737,8 @@ tbody tr:last-child td
 
   .track-layout
     grid-template-columns: 1fr
+
+  // Keep the order result before its form in the narrow-screen reading flow.
   .track-layout > section
     order: 1
 
@@ -1764,6 +1769,7 @@ tbody tr:last-child td
   .admin-footer-note
     text-align: right
 
+// Respect the operating system's reduced-motion preference across the entire interface.
 @media (prefers-reduced-motion: reduce)
   *, *::before, *::after
     scroll-behavior: auto !important

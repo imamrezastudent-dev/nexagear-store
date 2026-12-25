@@ -1,5 +1,5 @@
 <script setup lang="ts">
-// مسیر پویا شناسهٔ محصول را از URL می‌گیرد و فقط همان محصول را سفارش می‌دهد.
+// Read the product ID from the dynamic route and submit orders for that product only.
 import type { Product, User } from '~/types/store'
 import { categoryLabels } from '~/data/mockData'
 
@@ -8,7 +8,7 @@ const api = useStoreApi()
 const user = useState<User | null>('current-user', () => null)
 const productId = computed(() => Number(route.params.id))
 
-// واکشی عمومی در SSR باعث می‌شود صفحهٔ static جزئیات و عنوان مخصوص محصول داشته باشد.
+// Fetch during SSR so prerendered product routes include their content and product-specific metadata.
 const { data: initialProduct, error: initialProductError } = await useAsyncData(
   `product-${productId.value}`,
   () => {
@@ -26,7 +26,7 @@ const quantity = ref(1)
 const submitting = ref(false)
 const createdOrderId = ref<number | null>(null)
 
-// metadata واکنشی در setup ثبت می‌شود تا عنوان پس از دریافت API هم به‌روز شود.
+// Reactive metadata updates the document title after product data becomes available.
 useSeoMeta({
   title: () => product.value ? `${product.value.title} — NexaGear` : 'جزئیات محصول — NexaGear',
   description: () => product.value?.description ?? 'جزئیات محصول و ثبت سفارش تکی در NexaGear',
@@ -47,7 +47,8 @@ async function loadProduct(showLoading = true): Promise<void> {
   }
 }
 
-// اعتبارسنجی در مرورگر برای تجربهٔ کاربری است؛ API باید همین قواعد را دوباره بررسی کند.
+// Create one order for this product; redirect unauthenticated users back to this route.
+// Browser validation improves feedback; the API must independently enforce these order rules.
 async function placeOrder(): Promise<void> {
   orderError.value = ''
   createdOrderId.value = null
@@ -73,7 +74,7 @@ async function placeOrder(): Promise<void> {
 onMounted(async () => {
   try {
     user.value = await api.currentUser()
-    // پس از hydration دادهٔ mock مرورگر ممکن است از snapshot زمان generate جدیدتر باشد.
+    // After hydration, browser mock data may be newer than the static-generation snapshot.
     await loadProduct(false)
   } catch (error) {
     orderError.value = error instanceof Error ? error.message : 'بررسی نشست کاربری ناموفق بود.'
@@ -82,6 +83,7 @@ onMounted(async () => {
 </script>
 
 <template>
+  <!-- Breadcrumbs keep the dynamic detail route connected to the catalog hierarchy. -->
   <nav class="breadcrumb" aria-label="مسیر صفحه">
     <NuxtLink to="/">فروشگاه</NuxtLink><span aria-hidden="true">/</span>
     <NuxtLink to="/#catalog">محصولات</NuxtLink><span aria-hidden="true">/</span>
@@ -93,6 +95,7 @@ onMounted(async () => {
     <button class="text-link" @click="loadProduct()">تلاش دوباره</button>
   </FeedbackState>
   <div v-else class="product-layout">
+    <!-- The detail view keeps the product image separate from its purchase controls. -->
     <section aria-label="تصویر محصول">
       <div class="gallery-main">
         <img :src="product.image_url" :alt="product.title" />

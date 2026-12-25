@@ -1,10 +1,11 @@
 <script setup lang="ts">
-// کاربر جاری از endpoint me یا نشست Mock بارگیری می‌شود؛ نقش به‌تنهایی مجوز سرور نیست.
+// Resolve the current session for navigation; a client-side role is not server authorization.
 import type { User } from '~/types/store'
 
 const api = useStoreApi()
 const user = useState<User | null>('current-user', () => null)
 
+// localStorage-backed sessions are only available after the browser has mounted.
 onMounted(async () => {
   try {
     user.value = await api.currentUser()
@@ -15,13 +16,14 @@ onMounted(async () => {
 </script>
 
 <template>
-  <!-- پیوندهای اصلی ثابت‌اند و عمل سبد خرید عمداً در طراحی وجود ندارد. -->
+  <!-- Keep primary navigation stable; this store intentionally has no shopping cart. -->
   <header class="topbar shell">
     <NuxtLink class="brand" to="/" aria-label="NexaGear، صفحهٔ اصلی">
       <span class="brand-mark">N</span>
       <span>NexaGear<small>TOOLS FOR EVERYDAY</small></span>
     </NuxtLink>
     <nav class="nav-links" aria-label="ناوبری اصلی">
+      <!-- Optional links are hidden at narrow widths by the responsive stylesheet. -->
       <NuxtLink to="/">فروشگاه</NuxtLink>
       <NuxtLink class="optional" to="/#catalog">محصولات</NuxtLink>
       <NuxtLink class="optional" to="/tracking">پیگیری سفارش</NuxtLink>

@@ -1,9 +1,9 @@
-// enumهای زیر عیناً با مقادیر category، role و status در SPEC یکسان‌اند.
+// These unions mirror the category, role, and status values defined by the API contract.
 export type Role = 'user' | 'admin'
 export type OrderStatus = 'pending' | 'confirmed' | 'canceled'
 export type ProductCategory = 'keyboard' | 'headphone' | 'mouse' | 'accessory'
 
-// شکل رکوردها با کلیدهای JSON قرارداد API نگه داشته شده تا نگاشت اضافه لازم نباشد.
+// Keep API JSON field names so callers do not need an extra model-mapping layer.
 export interface User {
   id: number
   name: string
@@ -34,7 +34,7 @@ export interface Order {
   user_email?: string
 }
 
-// ورودی‌های این interfaceها دقیقاً بدنهٔ endpointهای POST و PATCH هستند.
+// Request payloads include only fields accepted by their corresponding write endpoints.
 export interface ProductInput {
   title: string
   description: string

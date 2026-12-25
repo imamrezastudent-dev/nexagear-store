@@ -1,5 +1,5 @@
 <script setup lang="ts">
-// خانه، ویترین محصولات است و queryهای فیلتر را به همان لایهٔ مشترک داده می‌فرستد.
+// The home page owns catalog search and filters while delegating data access to the shared API layer.
 import type { Product, ProductCategory } from '~/types/store'
 import { categoryLabels, productCategories } from '~/data/mockData'
 
@@ -12,7 +12,7 @@ useSeoMeta({
 const api = useStoreApi()
 const search = ref('')
 const category = ref<ProductCategory | ''>('')
-// دریافت اولیه در SSR، HTML و محتوای قابل‌نمایش را برای generate نیز فراهم می‌کند.
+// Fetch the initial catalog during SSR so generated HTML contains useful product content.
 const { data: initialProducts, error: initialError } = await useAsyncData(
   'initial-catalog',
   () => api.listProducts(),
@@ -22,7 +22,7 @@ const loading = ref(false)
 const errorMessage = ref(initialError.value?.message ?? '')
 let searchTimer: ReturnType<typeof setTimeout> | undefined
 
-// هنگام تغییر عبارت یا دسته، پاسخ قبلی جایگزین می‌شود و وضعیت خطا هم بازنشانی می‌شود.
+// Replace the current result set and clear stale errors whenever a new query is loaded.
 async function loadProducts(): Promise<void> {
   loading.value = true
   errorMessage.value = ''
@@ -38,7 +38,7 @@ async function loadProducts(): Promise<void> {
   }
 }
 
-// تأخیر کوتاه جست‌وجو، درخواست‌های پشت‌سرهم هنگام تایپ را کم می‌کند.
+// Debounce text searches to avoid issuing a request for every keystroke.
 watch([search, category], () => {
   if (searchTimer) clearTimeout(searchTimer)
   searchTimer = setTimeout(loadProducts, search.value ? 180 : 0)
@@ -46,11 +46,13 @@ watch([search, category], () => {
 
 onMounted(loadProducts)
 onBeforeUnmount(() => {
+  // Cancel pending work when navigating away from the catalog.
   if (searchTimer) clearTimeout(searchTimer)
 })
 </script>
 
 <template>
+  <!-- Hero content links directly to the product catalog and account-safe tracking flow. -->
   <section class="home-hero" aria-labelledby="hero-title">
     <div class="hero-copy">
       <span class="eyebrow"><span class="eyebrow-dot"></span> انتخاب‌های کوچک، تجربه‌های بهتر</span>
@@ -79,7 +81,7 @@ onBeforeUnmount(() => {
     <div class="catalog-tools">
       <label class="search-box">
         <span aria-hidden="true">⌕</span>
-        <span class="sr-only">جست‌وجوی محصولات</span>
+        <!-- <span class="sr-only">Product search</span> -->
         <input v-model="search" type="search" placeholder="دنبال چه چیزی می‌گردید؟" />
       </label>
       <nav class="filters" aria-label="فیلتر دسته‌بندی">
@@ -94,12 +96,7 @@ onBeforeUnmount(() => {
       </nav>
     </div>
 
-    <div class="api-note">
-      <span class="method">GET</span>
-      <code>/api/products?search=…&amp;category=…</code>
-      <span>جست‌وجو و فیلتر دسته‌بندی</span>
-    </div>
-
+    <!-- Present loading, error, empty, or populated catalog states mutually exclusively. -->
     <FeedbackState v-if="loading && !products.length" kind="loading" title="در حال دریافت محصولات" />
     <FeedbackState v-else-if="errorMessage" kind="error" title="بارگذاری محصولات ناموفق بود" :message="errorMessage">
       <button class="text-link" @click="loadProducts">تلاش دوباره</button>

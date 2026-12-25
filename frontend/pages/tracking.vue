@@ -1,5 +1,5 @@
 <script setup lang="ts">
-// SPEC شناسهٔ رهگیری و شمارهٔ تماس ندارد؛ این صفحه شناسهٔ سفارش را در سفارش‌های مجاز می‌جوید.
+// The API contract has no public tracking token, so lookup is limited to accessible order IDs.
 import type { Order, OrderStatus, User } from '~/types/store'
 
 useSeoMeta({ title: 'پیگیری سفارش — NexaGear', description: 'مشاهدهٔ وضعیت سفارش‌های حساب NexaGear' })
@@ -18,7 +18,7 @@ const statusLabels: Record<OrderStatus, string> = {
   canceled: 'لغوشده',
 }
 
-// کاربر عادی فقط endpoint سفارش‌های خودش را می‌خواند؛ شناسهٔ حدسی IDOR ایجاد نمی‌کند.
+// Customers search only their own orders; knowing or guessing an ID grants no access.
 async function findOrder(): Promise<void> {
   order.value = null
   errorMessage.value = ''
@@ -45,6 +45,7 @@ async function findOrder(): Promise<void> {
 
 onMounted(async () => {
   try {
+    // Load the session before attempting an optional order lookup from the URL query.
     user.value = await api.currentUser()
     if (orderCode.value && user.value) await findOrder()
   } catch (error) {
@@ -55,6 +56,7 @@ onMounted(async () => {
 
 <template>
   <section class="tracking-page">
+    <!-- Explain the authenticated lookup model before presenting the search form. -->
     <div class="track-intro">
       <div>
         <span class="eyebrow"><span class="eyebrow-dot"></span> همراه سفارش شما</span>
@@ -80,6 +82,7 @@ onMounted(async () => {
       </form>
 
       <section aria-label="وضعیت سفارش">
+        <!-- Do not reveal order details unless the lookup returned an accessible record. -->
         <FeedbackState v-if="loading" kind="loading" title="در حال بررسی سفارش" />
         <FeedbackState v-else-if="!order" kind="empty" title="سفارشی برای نمایش انتخاب نشده" message="شناسهٔ سفارش خود را وارد کنید." />
         <article v-else class="panel order-card">
