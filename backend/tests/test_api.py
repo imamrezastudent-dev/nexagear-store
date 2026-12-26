@@ -362,12 +362,15 @@ def test_jwt_secret_required():
     assert run_import({}).returncode != 0
     placeholder = {"JWT_SECRET": "change_this_to_a_long_random_secret_key"}
     assert run_import(placeholder).returncode != 0
-    assert run_import({"JWT_SECRET": "a-real-test-secret-value"}).returncode == 0
+    assert (
+        run_import({"JWT_SECRET": "a-real-test-secret-value-0123456789"}).returncode
+        == 0
+    )
 
 
 def test_docs_disabled_in_production():
     env = dict(os.environ)
-    env["JWT_SECRET"] = "a-real-test-secret-value"
+    env["JWT_SECRET"] = "a-real-test-secret-value-0123456789"
     env["ENVIRONMENT"] = "production"
     result = subprocess.run(
         [
@@ -383,3 +386,121 @@ def test_docs_disabled_in_production():
     )
     assert result.returncode == 0
     assert result.stdout.strip() == "None None"
+
+
+def test_persian_password_bcrypt_byte_limit():
+    ok_password = "م" * 36
+    response = register(password=ok_password)
+    assert response.status_code == 201
+    assert login("ali@test.ir", ok_password).status_code == 200
+
+    long_password = "م" * 37
+    assert register("sara@test.ir", long_password).status_code == 422
+    assert login("nobody@test.ir", long_password).status_code == 422
+    assert login("ali@test.ir", long_password).status_code == 422
+
+
+def make_token(payload, secret="test-secret-for-nexagear-backend-tests"):
+    import jwt as pyjwt
+
+    return pyjwt.encode(payload, secret, algorithm="HS256")
+
+
+def test_jwt_validation_strict():
+    import time
+
+    register()
+    user_id = login("ali@test.ir", "User1234").json()["user"]["id"]
+    now = int(time.time())
+    bad_tokens = [
+        make_token({"sub": str(user_id), "role": "user"}),
+        make_token({"sub": str(user_id), "role": "user", "exp": now - 60}),
+        make_token({"sub": "abc", "role": "user", "exp": now + 3600}),
+        make_token(
+            {"sub": str(user_id), "role": "admin", "exp": now + 3600},
+            secret="wrong-secret-wrong-secret-wrong-secret",
+        ),
+    ]
+    for token in bad_tokens:
+        response = client.get(
+            "/api/auth/me", headers={"Authorization": f"Bearer {token}"}
+        )
+        assert response.status_code == 401
+
+    forged_role = make_token({"sub": str(user_id), "role": "admin", "exp": now + 3600})
+    response = client.get(
+        "/api/orders", headers={"Authorization": f"Bearer {forged_role}"}
+    )
+    assert response.status_code == 403
+
+
+def test_transaction_rollback_on_integrity_error(monkeypatch):
+    from sqlalchemy.exc import IntegrityError
+    from sqlalchemy.orm import Session
+
+    register()
+    real_commit = Session.commit
+    state = {"fail": True}
+
+    def failing_commit(self):
+        if state["fail"]:
+            state["fail"] = False
+            raise IntegrityError("INSERT", {}, Exception("forced"))
+        return real_commit(self)
+
+    monkeypatch.setattr(Session, "commit", failing_commit)
+    payload = {
+        "title": "هدفون گیمینگ",
+        "description": "هدفون با میکروفون جدا شونده و صدای واضح",
+        "price": 4900000,
+        "category": "headphone",
+        "image_url": "https://example.com/headphone.webp",
+    }
+    response = client.post("/api/products", json=payload, headers=admin_header())
+    assert response.status_code == 400
+    assert len(client.get("/api/products").json()) == 2
+
+    state["fail"] = True
+    response = client.post(
+        "/api/orders",
+        json={"product_id": 1, "quantity": 1},
+        headers=auth_header(),
+    )
+    assert response.status_code == 404
+    assert client.get("/api/orders/my", headers=auth_header()).json() == []
+
+    order = client.post(
+        "/api/orders",
+        json={"product_id": 1, "quantity": 1},
+        headers=auth_header(),
+    ).json()
+    state["fail"] = True
+    response = client.patch(
+        f"/api/orders/{order['id']}/status",
+        json={"status": "confirmed"},
+        headers=admin_header(),
+    )
+    assert response.status_code == 409
+    mine = client.get("/api/orders/my", headers=auth_header()).json()
+    assert mine[0]["status"] == "pending"
+
+
+def test_mysql_dialect_ddl_and_url():
+    from sqlalchemy.dialects import mysql
+    from sqlalchemy.schema import CreateTable
+
+    from app.config import DATABASE_URL
+    from app.models import Order, Product, User
+
+    assert DATABASE_URL.startswith("mysql+pymysql://")
+    assert "charset=utf8mb4" in DATABASE_URL
+    users_ddl = str(CreateTable(User.__table__).compile(dialect=mysql.dialect()))
+    products_ddl = str(CreateTable(Product.__table__).compile(dialect=mysql.dialect()))
+    orders_ddl = str(CreateTable(Order.__table__).compile(dialect=mysql.dialect()))
+    assert "ENUM('user','admin')" in users_ddl
+    assert "INTEGER UNSIGNED" in users_ddl
+    assert "BIGINT UNSIGNED" in products_ddl
+    assert "ENUM('keyboard','headphone','mouse','accessory')" in products_ddl
+    assert "ENUM('pending','confirmed','canceled')" in orders_ddl
+    assert "ON DELETE CASCADE" in orders_ddl
+    assert "ON DELETE RESTRICT" in orders_ddl
