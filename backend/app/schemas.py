@@ -10,31 +10,28 @@ Role = Literal["user", "admin"]
 
 class RegisterRequest(BaseModel):
     name: str = Field(min_length=2, max_length=100)
-    email: EmailStr
+    email: EmailStr = Field(max_length=150)
     password: str = Field(min_length=6, max_length=72)
 
-    @field_validator("name")
+    @field_validator("name", mode="before")
     @classmethod
-    def clean_name(cls, value: str) -> str:
-        value = value.strip()
-        if len(value) < 2:
-            raise ValueError("نام باید حداقل ۲ کاراکتر باشد")
-        return value
+    def clean_name(cls, value):
+        return value.strip() if isinstance(value, str) else value
 
-    @field_validator("email")
+    @field_validator("email", mode="before")
     @classmethod
-    def clean_email(cls, value: str) -> str:
-        return value.strip().lower()
+    def clean_email(cls, value):
+        return value.strip().lower() if isinstance(value, str) else value
 
 
 class LoginRequest(BaseModel):
-    email: EmailStr
+    email: EmailStr = Field(max_length=150)
     password: str = Field(min_length=1, max_length=72)
 
-    @field_validator("email")
+    @field_validator("email", mode="before")
     @classmethod
-    def clean_email(cls, value: str) -> str:
-        return value.strip().lower()
+    def clean_email(cls, value):
+        return value.strip().lower() if isinstance(value, str) else value
 
 
 class UserResponse(BaseModel):
@@ -64,20 +61,24 @@ class LoginResponse(BaseModel):
 
 class ProductCreate(BaseModel):
     title: str = Field(min_length=3, max_length=150)
-    description: str = Field(min_length=10)
-    price: int = Field(gt=0)
+    description: str = Field(min_length=10, max_length=5000)
+    price: int = Field(gt=0, le=10**15)
     category: Category
     image_url: str = Field(max_length=500)
 
-    @field_validator("title", "description")
+    @field_validator("title", "description", mode="before")
     @classmethod
-    def clean_text(cls, value: str) -> str:
-        return value.strip()
+    def clean_text(cls, value):
+        return value.strip() if isinstance(value, str) else value
+
+    @field_validator("image_url", mode="before")
+    @classmethod
+    def clean_image_url(cls, value):
+        return value.strip() if isinstance(value, str) else value
 
     @field_validator("image_url")
     @classmethod
     def check_image_url(cls, value: str) -> str:
-        value = value.strip()
         if not value.startswith(("http://", "https://")):
             raise ValueError("لینک عکس باید با http یا https شروع شود")
         return value

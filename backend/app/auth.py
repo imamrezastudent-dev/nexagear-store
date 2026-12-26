@@ -1,16 +1,61 @@
-from datetime import datetime, timedelta, timezone
+import threading
+import time
+from collections import defaultdict, deque
+from datetime import UTC, datetime, timedelta
 
 import bcrypt
-from fastapi import Depends, HTTPException, status
+import jwt
+from fastapi import Depends, HTTPException, Request, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
-from jose import JWTError, jwt
+from jwt import InvalidTokenError
 from sqlalchemy.orm import Session
 
-from app.config import JWT_ALGORITHM, JWT_EXPIRE_MINUTES, JWT_SECRET
+from app.config import JWT_EXPIRE_MINUTES, JWT_SECRET
 from app.database import get_db
 from app.models import User
 
+JWT_ALGORITHM = "HS256"
+RATE_LIMIT_ATTEMPTS = 10
+RATE_LIMIT_WINDOW_SECONDS = 300
+
 bearer_scheme = HTTPBearer(auto_error=False)
+_dummy_hash = bcrypt.hashpw(b"nexagear-dummy-password", bcrypt.gensalt())
+
+
+class RateLimiter:
+    def __init__(self, max_attempts: int, window_seconds: int):
+        self.max_attempts = max_attempts
+        self.window_seconds = window_seconds
+        self.attempts: dict[str, deque[float]] = defaultdict(deque)
+        self.lock = threading.Lock()
+
+    def check(self, key: str) -> None:
+        now = time.monotonic()
+        with self.lock:
+            timestamps = self.attempts[key]
+            while timestamps and timestamps[0] <= now - self.window_seconds:
+                timestamps.popleft()
+            if len(timestamps) >= self.max_attempts:
+                raise HTTPException(
+                    status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+                    detail=(
+                        "تعداد تلاش‌ها بیش از حد مجاز است؛ "
+                        "چند دقیقه دیگر دوباره تلاش کنید"
+                    ),
+                )
+            timestamps.append(now)
+
+    def reset(self) -> None:
+        with self.lock:
+            self.attempts.clear()
+
+
+auth_rate_limiter = RateLimiter(RATE_LIMIT_ATTEMPTS, RATE_LIMIT_WINDOW_SECONDS)
+
+
+def check_auth_rate_limit(request: Request, action: str, email: str) -> None:
+    client_ip = request.client.host if request.client else "unknown"
+    auth_rate_limiter.check(f"{action}:{client_ip}:{email}")
 
 
 def hash_password(password: str) -> str:
@@ -24,11 +69,15 @@ def verify_password(password: str, password_hash: str) -> bool:
         return False
 
 
+def verify_dummy_password(password: str) -> None:
+    bcrypt.checkpw(password.encode("utf-8"), _dummy_hash)
+
+
 def create_access_token(user: User) -> str:
     payload = {
         "sub": str(user.id),
         "role": user.role,
-        "exp": datetime.now(timezone.utc) + timedelta(minutes=JWT_EXPIRE_MINUTES),
+        "exp": datetime.now(UTC) + timedelta(minutes=JWT_EXPIRE_MINUTES),
     }
     return jwt.encode(payload, JWT_SECRET, algorithm=JWT_ALGORITHM)
 
@@ -47,7 +96,7 @@ def get_current_user(
             credentials.credentials, JWT_SECRET, algorithms=[JWT_ALGORITHM]
         )
         user_id = int(payload["sub"])
-    except (JWTError, KeyError, TypeError, ValueError):
+    except (InvalidTokenError, KeyError, TypeError, ValueError):
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="توکن نامعتبر یا منقضی شده است",
