@@ -15,6 +15,7 @@ from app.auth import auth_rate_limiter, hash_password
 from app.database import Base, get_db
 from app.main import app
 from app.models import Product, User
+from app.routes.orders import reset_idempotency_keys
 
 engine = create_engine(
     "sqlite://",
@@ -39,6 +40,7 @@ client = TestClient(app)
 @pytest.fixture(autouse=True)
 def setup_db():
     auth_rate_limiter.reset()
+    reset_idempotency_keys()
     Base.metadata.drop_all(bind=engine)
     Base.metadata.create_all(bind=engine)
     db = TestingSession()
@@ -504,3 +506,258 @@ def test_mysql_dialect_ddl_and_url():
     assert "ENUM('pending','confirmed','canceled')" in orders_ddl
     assert "ON DELETE CASCADE" in orders_ddl
     assert "ON DELETE RESTRICT" in orders_ddl
+
+
+def test_rate_limit_counts_only_failures_and_is_bounded():
+    register()
+    for _ in range(15):
+        assert login("ali@test.ir", "User1234").status_code == 200
+    for _ in range(10):
+        assert login("ali@test.ir", "Wrong123").status_code == 401
+    assert login("ali@test.ir", "User1234").status_code == 429
+    auth_rate_limiter.reset()
+    for index in range(10050):
+        auth_rate_limiter.record_failure([f"probe:{index}"])
+    assert len(auth_rate_limiter.attempts) <= 10000
+
+
+def test_strict_numeric_types():
+    payload = {
+        "title": "هدفون گیمینگ",
+        "description": "هدفون با میکروفون جدا شونده و صدای واضح",
+        "price": True,
+        "category": "headphone",
+        "image_url": "https://example.com/headphone.webp",
+    }
+    assert (
+        client.post("/api/products", json=payload, headers=admin_header()).status_code
+        == 422
+    )
+    payload["price"] = "4900"
+    assert (
+        client.post("/api/products", json=payload, headers=admin_header()).status_code
+        == 422
+    )
+    register()
+    for body in (
+        {"product_id": True, "quantity": 1},
+        {"product_id": 1, "quantity": True},
+        {"product_id": 1, "quantity": "2"},
+        {"product_id": 1, "quantity": 1.0},
+    ):
+        assert (
+            client.post("/api/orders", json=body, headers=auth_header()).status_code
+            == 422
+        )
+
+
+def test_search_normalization_and_blank():
+    for term in ("كيبورد", "بیسیم", "بی سیم", "   "):
+        response = client.get("/api/products", params={"search": term})
+        assert response.status_code == 200
+        assert len(response.json()) >= 1
+    response = client.get("/api/products", params={"search": "كيبورد"})
+    assert response.json()[0]["id"] == 1
+
+
+def test_huge_ids_return_404():
+    huge = "9" * 40
+    assert client.get(f"/api/products/{huge}").status_code == 404
+    register()
+    response = client.post(
+        "/api/orders",
+        json={"product_id": 10**30, "quantity": 1},
+        headers=auth_header(),
+    )
+    assert response.status_code == 404
+    assert (
+        client.delete(f"/api/products/{huge}", headers=admin_header()).status_code
+        == 404
+    )
+    response = client.patch(
+        f"/api/orders/{huge}/status",
+        json={"status": "confirmed"},
+        headers=admin_header(),
+    )
+    assert response.status_code == 404
+
+
+def test_unit_price_is_historical_and_idempotency():
+    register()
+    headers = {**auth_header(), "Idempotency-Key": "order-key-1"}
+    first = client.post(
+        "/api/orders", json={"product_id": 1, "quantity": 2}, headers=headers
+    )
+    second = client.post(
+        "/api/orders", json={"product_id": 1, "quantity": 2}, headers=headers
+    )
+    assert first.status_code == second.status_code == 201
+    assert first.json()["id"] == second.json()["id"]
+    conflict = client.post(
+        "/api/orders", json={"product_id": 1, "quantity": 1}, headers=headers
+    )
+    assert conflict.status_code == 409
+    db = TestingSession()
+    product = db.get(Product, 1)
+    product.price = 7777
+    db.commit()
+    db.close()
+    mine = client.get("/api/orders/my", headers=auth_header()).json()
+    assert len(mine) == 1
+    assert mine[0]["unit_price"] == 6800000
+    assert mine[0]["total_price"] == 13600000
+
+
+def test_order_status_transitions():
+    register()
+    order = client.post(
+        "/api/orders", json={"product_id": 1, "quantity": 1}, headers=auth_header()
+    ).json()
+    url = f"/api/orders/{order['id']}/status"
+    assert (
+        client.patch(
+            url, json={"status": "confirmed"}, headers=admin_header()
+        ).status_code
+        == 200
+    )
+    assert (
+        client.patch(
+            url, json={"status": "pending"}, headers=admin_header()
+        ).status_code
+        == 400
+    )
+    assert (
+        client.patch(
+            url, json={"status": "canceled"}, headers=admin_header()
+        ).status_code
+        == 200
+    )
+    assert (
+        client.patch(
+            url, json={"status": "confirmed"}, headers=admin_header()
+        ).status_code
+        == 400
+    )
+
+
+def test_persian_errors_head_and_write_cache():
+    response = client.get("/api/unknown")
+    assert response.status_code == 404
+    assert response.json()["detail"] == "مورد درخواستی یافت نشد"
+    response = client.put("/api/products")
+    assert response.status_code == 405
+    assert response.json()["detail"] == "روش درخواست مجاز نیست"
+    assert client.head("/api/products").status_code == 200
+    payload = {
+        "title": "هدفون گیمینگ",
+        "description": "هدفون با میکروفون جدا شونده و صدای واضح",
+        "price": 4900000,
+        "category": "headphone",
+        "image_url": "https://example.com/headphone.webp",
+    }
+    created = client.post("/api/products", json=payload, headers=admin_header())
+    assert created.headers["cache-control"] == "no-store"
+    deleted = client.delete(
+        f"/api/products/{created.json()['id']}", headers=admin_header()
+    )
+    assert deleted.headers["cache-control"] == "no-store"
+
+
+def test_image_url_validation():
+    payload = {
+        "title": "هدفون گیمینگ",
+        "description": "هدفون با میکروفون جدا شونده و صدای واضح",
+        "price": 4900000,
+        "category": "headphone",
+        "image_url": "https://",
+    }
+    for bad in (
+        "https://",
+        "https://exa mple.com/a.webp",
+        "https://example.com/a\nSet-Cookie: x",
+    ):
+        payload["image_url"] = bad
+        assert (
+            client.post(
+                "/api/products", json=payload, headers=admin_header()
+            ).status_code
+            == 422
+        )
+    payload["image_url"] = "HTTPS://example.com/headphone.webp"
+    response = client.post("/api/products", json=payload, headers=admin_header())
+    assert response.status_code == 201
+    assert response.json()["image_url"].startswith("https://")
+
+
+def test_config_validation():
+    secret = {"JWT_SECRET": "a-real-test-secret-value-0123456789"}
+    assert run_import({**secret, "JWT_EXPIRE_MINUTES": "abc"}).returncode != 0
+    assert run_import({**secret, "JWT_EXPIRE_MINUTES": "999999999"}).returncode != 0
+    assert run_import({**secret, "DB_PORT": "99999"}).returncode != 0
+    assert run_import({**secret, "CORS_ORIGINS": "*"}).returncode != 0
+    assert (
+        run_import({**secret, "CORS_ORIGINS": "http://localhost:3000/"}).returncode == 0
+    )
+    assert run_import({"JWT_SECRET": "a" * 40}).returncode != 0
+
+
+def test_name_password_email_validation():
+    for name in ("\u200b\u200b", "علی\nرضایی", "علی\u202eرضایی"):
+        response = client.post(
+            "/api/auth/register",
+            json={"name": name, "email": "ali@test.ir", "password": "User1234"},
+        )
+        assert response.status_code == 422
+    response = client.post(
+        "/api/auth/register",
+        json={"name": "علی رضایی", "email": "ali@test.ir", "password": "      "},
+    )
+    assert response.status_code == 422
+    pw_value = "cafe\u0301pass"
+    assert register(password=pw_value).status_code == 201
+    assert login("ali@test.ir", "cafépass").status_code == 200
+    response = client.post(
+        "/api/auth/register",
+        json={"name": "سارا محمدی", "email": "sara@مثال.ir", "password": "User1234"},
+    )
+    assert response.status_code == 201
+    assert response.json()["email"].endswith("@xn--mgbh0fb.ir")
+
+
+def test_huge_db_price_and_invalid_role():
+    db = TestingSession()
+    product = db.get(Product, 1)
+    product.price = 10**18
+    db.commit()
+    db.close()
+    register()
+    response = client.post(
+        "/api/orders", json={"product_id": 1, "quantity": 99}, headers=auth_header()
+    )
+    assert response.status_code == 400
+    headers = auth_header()
+    db = TestingSession()
+    user = db.query(User).filter(User.email == "ali@test.ir").one()
+    user.role = "superuser"
+    db.commit()
+    db.close()
+    assert client.get("/api/auth/me", headers=headers).status_code == 401
+
+
+def test_jwt_strict_claim_types():
+    import time
+
+    register()
+    user_id = login("ali@test.ir", "User1234").json()["user"]["id"]
+    now = int(time.time())
+    for payload in (
+        {"sub": str(user_id), "exp": str(now + 3600)},
+        {"sub": str(user_id), "exp": now + 3600.5},
+        {"sub": "٢", "exp": now + 3600},
+        {"sub": "9" * 40, "exp": now + 3600},
+    ):
+        token = make_token(payload)
+        response = client.get(
+            "/api/auth/me", headers={"Authorization": f"Bearer {token}"}
+        )
+        assert response.status_code == 401
