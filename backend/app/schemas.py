@@ -1,7 +1,9 @@
+import unicodedata
 from datetime import datetime
 from typing import Literal
+from urllib.parse import urlsplit
 
-from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator
+from pydantic import BaseModel, ConfigDict, EmailStr, Field, StrictInt, field_validator
 
 Category = Literal["keyboard", "headphone", "mouse", "accessory"]
 OrderStatus = Literal["pending", "confirmed", "canceled"]
@@ -9,8 +11,40 @@ Role = Literal["user", "admin"]
 
 
 def check_password_bytes(value: str) -> str:
+    value = unicodedata.normalize("NFC", value)
+    if not value.strip():
+        raise ValueError("رمز عبور نمی‌تواند فقط فاصله باشد")
     if len(value.encode("utf-8")) > 72:
         raise ValueError("رمز عبور بیش از حد طولانی است")
+    return value
+
+
+def clean_name_value(value):
+    if not isinstance(value, str):
+        return value
+    value = unicodedata.normalize("NFC", value).strip()
+    for char in value:
+        if char == "\u200c":
+            continue
+        if unicodedata.category(char) in ("Cc", "Cf"):
+            raise ValueError("نام معتبر نیست")
+    visible = value.replace("\u200c", "").replace(" ", "")
+    if len(visible) < 2:
+        raise ValueError("نام معتبر نیست")
+    return value
+
+
+def clean_email_value(value):
+    if not isinstance(value, str):
+        return value
+    value = value.strip().lower()
+    if "@" in value:
+        local, domain = value.rsplit("@", 1)
+        try:
+            domain = domain.encode("idna").decode("ascii")
+        except UnicodeError:
+            raise ValueError("ایمیل معتبر نیست") from None
+        value = f"{local}@{domain}"
     return value
 
 
@@ -22,12 +56,12 @@ class RegisterRequest(BaseModel):
     @field_validator("name", mode="before")
     @classmethod
     def clean_name(cls, value):
-        return value.strip() if isinstance(value, str) else value
+        return clean_name_value(value)
 
-    @field_validator("email", mode="before")
+    @field_validator("email", mode="after")
     @classmethod
     def clean_email(cls, value):
-        return value.strip().lower() if isinstance(value, str) else value
+        return clean_email_value(str(value))
 
     @field_validator("password")
     @classmethod
@@ -39,10 +73,10 @@ class LoginRequest(BaseModel):
     email: EmailStr = Field(max_length=150)
     password: str = Field(min_length=1, max_length=72)
 
-    @field_validator("email", mode="before")
+    @field_validator("email", mode="after")
     @classmethod
     def clean_email(cls, value):
-        return value.strip().lower() if isinstance(value, str) else value
+        return clean_email_value(str(value))
 
     @field_validator("password")
     @classmethod
@@ -78,7 +112,7 @@ class LoginResponse(BaseModel):
 class ProductCreate(BaseModel):
     title: str = Field(min_length=3, max_length=150)
     description: str = Field(min_length=10, max_length=5000)
-    price: int = Field(gt=0, le=10**15)
+    price: StrictInt = Field(gt=0, le=10**15)
     category: Category
     image_url: str = Field(max_length=500)
 
@@ -95,9 +129,22 @@ class ProductCreate(BaseModel):
     @field_validator("image_url")
     @classmethod
     def check_image_url(cls, value: str) -> str:
-        if not value.startswith(("http://", "https://")):
+        if any(char.isspace() or unicodedata.category(char) == "Cc" for char in value):
+            raise ValueError("لینک عکس معتبر نیست")
+        parts = urlsplit(value)
+        try:
+            port = parts.port
+        except ValueError:
+            raise ValueError("لینک عکس معتبر نیست") from None
+        if (
+            parts.scheme.lower() not in ("http", "https")
+            or not parts.hostname
+            or parts.username
+            or parts.password
+            or (port is not None and not 1 <= port <= 65535)
+        ):
             raise ValueError("لینک عکس باید با http یا https شروع شود")
-        return value
+        return parts._replace(scheme=parts.scheme.lower()).geturl()
 
 
 class ProductResponse(BaseModel):
@@ -113,8 +160,8 @@ class ProductResponse(BaseModel):
 
 
 class OrderCreate(BaseModel):
-    product_id: int = Field(gt=0)
-    quantity: int = Field(default=1, ge=1, le=99)
+    product_id: StrictInt = Field(gt=0)
+    quantity: StrictInt = Field(default=1, ge=1, le=99)
 
 
 class OrderResponse(BaseModel):

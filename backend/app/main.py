@@ -79,14 +79,14 @@ async def add_security_headers(request: Request, call_next):
     response.headers["Referrer-Policy"] = "no-referrer"
     response.headers["X-Frame-Options"] = "DENY"
     path = request.url.path
-    if request.method == "GET" and (
+    if request.method in ("GET", "HEAD") and (
         path == "/api/products" or path.startswith("/api/products/")
     ):
         if response.status_code == 200:
             response.headers["Cache-Control"] = PUBLIC_CACHE
         else:
             response.headers["Cache-Control"] = "no-store"
-    elif path.startswith(("/api/auth", "/api/orders")):
+    elif path.startswith(("/api/auth", "/api/orders", "/api/products")):
         response.headers["Cache-Control"] = "no-store"
     return response
 
@@ -97,13 +97,19 @@ app.add_middleware(
     CORSMiddleware,
     allow_origins=CORS_ORIGINS,
     allow_methods=["GET", "POST", "PATCH", "DELETE", "OPTIONS"],
-    allow_headers=["Authorization", "Content-Type"],
+    allow_headers=["Authorization", "Content-Type", "Idempotency-Key"],
 )
 
 
 @app.exception_handler(StarletteHTTPException)
 async def http_exception_handler(request: Request, exc: StarletteHTTPException):
+    defaults = {
+        404: "مورد درخواستی یافت نشد",
+        405: "روش درخواست مجاز نیست",
+    }
     detail = exc.detail if isinstance(exc.detail, str) else "خطایی رخ داده است"
+    if detail in ("Not Found", "Method Not Allowed"):
+        detail = defaults.get(exc.status_code, "خطایی رخ داده است")
     return JSONResponse(status_code=exc.status_code, content={"detail": detail})
 
 
