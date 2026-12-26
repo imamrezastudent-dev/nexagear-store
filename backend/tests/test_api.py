@@ -1,0 +1,267 @@
+import pytest
+from fastapi.testclient import TestClient
+from sqlalchemy import create_engine
+from sqlalchemy.orm import sessionmaker
+from sqlalchemy.pool import StaticPool
+
+from app.auth import hash_password
+from app.database import Base, get_db
+from app.main import app
+from app.models import Product, User
+
+engine = create_engine(
+    "sqlite://",
+    connect_args={"check_same_thread": False},
+    poolclass=StaticPool,
+)
+TestingSession = sessionmaker(bind=engine, autocommit=False, autoflush=False)
+
+
+def override_get_db():
+    db = TestingSession()
+    try:
+        yield db
+    finally:
+        db.close()
+
+
+app.dependency_overrides[get_db] = override_get_db
+client = TestClient(app)
+
+
+@pytest.fixture(autouse=True)
+def setup_db():
+    Base.metadata.drop_all(bind=engine)
+    Base.metadata.create_all(bind=engine)
+    db = TestingSession()
+    db.add_all(
+        [
+            User(
+                name="مدیر",
+                email="admin@nexagear.ir",
+                password_hash=hash_password("Admin1234"),
+                role="admin",
+            ),
+            Product(
+                title="کیبورد مکانیکال Keychron K2",
+                description="کیبورد بی‌سیم با سوییچ قهوه‌ای و نور پس‌زمینه",
+                price=6800000,
+                category="keyboard",
+                image_url="https://example.com/k2.webp",
+            ),
+            Product(
+                title="ماوس گیمینگ",
+                description="ماوس سبک با سنسور دقیق برای بازی",
+                price=2500000,
+                category="mouse",
+                image_url="https://example.com/mouse.webp",
+            ),
+        ]
+    )
+    db.commit()
+    db.close()
+    yield
+
+
+def register(email="ali@test.ir", password="User1234"):
+    return client.post(
+        "/api/auth/register",
+        json={"name": "علی رضایی", "email": email, "password": password},
+    )
+
+
+def login(email, password):
+    return client.post("/api/auth/login", json={"email": email, "password": password})
+
+
+def auth_header(email="ali@test.ir", password="User1234"):
+    token = login(email, password).json()["access_token"]
+    return {"Authorization": f"Bearer {token}"}
+
+
+def admin_header():
+    return auth_header("admin@nexagear.ir", "Admin1234")
+
+
+def test_register_login_me():
+    response = register()
+    assert response.status_code == 201
+    assert response.json()["role"] == "user"
+    assert set(response.json()) == {"id", "name", "email", "role", "created_at"}
+
+    response = login("ali@test.ir", "User1234")
+    assert response.status_code == 200
+    assert response.json()["token_type"] == "bearer"
+    assert response.json()["user"]["email"] == "ali@test.ir"
+
+    response = client.get("/api/auth/me", headers=auth_header())
+    assert response.status_code == 200
+    assert response.json()["name"] == "علی رضایی"
+
+
+def test_register_forces_user_role():
+    response = client.post(
+        "/api/auth/register",
+        json={
+            "name": "علی رضایی",
+            "email": "ali@test.ir",
+            "password": "User1234",
+            "role": "admin",
+        },
+    )
+    assert response.status_code == 201
+    assert response.json()["role"] == "user"
+
+
+def test_auth_errors():
+    register()
+    assert register().status_code == 400
+    assert login("ali@test.ir", "Wrong123").status_code == 401
+    assert login("nobody@test.ir", "User1234").status_code == 401
+    assert client.get("/api/auth/me").status_code == 401
+    bad = {"Authorization": "Bearer invalid-token"}
+    assert client.get("/api/auth/me", headers=bad).status_code == 401
+
+
+def test_products_list_search_category():
+    response = client.get("/api/products")
+    assert response.status_code == 200
+    assert len(response.json()) == 2
+    assert len(response.json()[0]) == 7
+
+    response = client.get("/api/products", params={"category": "mouse"})
+    assert [item["category"] for item in response.json()] == ["mouse"]
+
+    response = client.get("/api/products", params={"search": "keychron"})
+    assert len(response.json()) == 1
+
+    response = client.get("/api/products", params={"search": "nothing-here"})
+    assert response.status_code == 200
+    assert response.json() == []
+
+    assert client.get("/api/products", params={"category": "laptop"}).status_code == 400
+    assert client.get("/api/products/1").status_code == 200
+    assert client.get("/api/products/999").status_code == 404
+
+
+def test_admin_product_create_delete():
+    payload = {
+        "title": "هدفون گیمینگ",
+        "description": "هدفون با میکروفون جدا شونده و صدای واضح",
+        "price": 4900000,
+        "category": "headphone",
+        "image_url": "https://example.com/headphone.webp",
+    }
+    assert client.post("/api/products", json=payload).status_code == 401
+
+    register()
+    response = client.post("/api/products", json=payload, headers=auth_header())
+    assert response.status_code == 403
+
+    response = client.post("/api/products", json=payload, headers=admin_header())
+    assert response.status_code == 201
+    product_id = response.json()["id"]
+
+    response = client.delete(f"/api/products/{product_id}", headers=auth_header())
+    assert response.status_code == 403
+
+    response = client.delete(f"/api/products/{product_id}", headers=admin_header())
+    assert response.status_code == 200
+    assert client.get(f"/api/products/{product_id}").status_code == 404
+    assert client.delete("/api/products/999", headers=admin_header()).status_code == 404
+
+
+def test_orders_flow_and_isolation():
+    register()
+    register("sara@test.ir")
+
+    response = client.post(
+        "/api/orders",
+        json={"product_id": 1, "quantity": 2},
+        headers=auth_header(),
+    )
+    assert response.status_code == 201
+    order = response.json()
+    assert len(order) == 9
+    assert order["unit_price"] == 6800000
+    assert order["total_price"] == 13600000
+    assert order["status"] == "pending"
+
+    assert (
+        client.post(
+            "/api/orders",
+            json={"product_id": 999, "quantity": 1},
+            headers=auth_header(),
+        ).status_code
+        == 404
+    )
+    assert client.post("/api/orders", json={"product_id": 1}).status_code == 401
+
+    mine = client.get("/api/orders/my", headers=auth_header())
+    assert len(mine.json()) == 1
+    other = client.get("/api/orders/my", headers=auth_header("sara@test.ir"))
+    assert other.json() == []
+
+    assert client.get("/api/orders", headers=auth_header()).status_code == 403
+    all_orders = client.get("/api/orders", headers=admin_header())
+    assert all_orders.status_code == 200
+    assert all_orders.json()[0]["user_email"] == "ali@test.ir"
+    assert len(all_orders.json()[0]) == 12
+
+    order_id = order["id"]
+    response = client.patch(
+        f"/api/orders/{order_id}/status",
+        json={"status": "confirmed"},
+        headers=auth_header(),
+    )
+    assert response.status_code == 403
+
+    response = client.patch(
+        f"/api/orders/{order_id}/status",
+        json={"status": "confirmed"},
+        headers=admin_header(),
+    )
+    assert response.status_code == 200
+    assert response.json()["status"] == "confirmed"
+
+    assert (
+        client.patch(
+            "/api/orders/999/status",
+            json={"status": "confirmed"},
+            headers=admin_header(),
+        ).status_code
+        == 404
+    )
+    assert (
+        client.patch(
+            f"/api/orders/{order_id}/status",
+            json={"status": "shipped"},
+            headers=admin_header(),
+        ).status_code
+        == 422
+    )
+
+
+def test_delete_ordered_product_conflict():
+    register()
+    client.post(
+        "/api/orders", json={"product_id": 1, "quantity": 1}, headers=auth_header()
+    )
+    response = client.delete("/api/products/1", headers=admin_header())
+    assert response.status_code == 409
+
+
+def test_validation_errors():
+    response = client.post(
+        "/api/auth/register",
+        json={"name": "ع", "email": "bad-email", "password": "123"},
+    )
+    assert response.status_code == 422
+
+    register()
+    response = client.post(
+        "/api/orders",
+        json={"product_id": 1, "quantity": 100},
+        headers=auth_header(),
+    )
+    assert response.status_code == 422
