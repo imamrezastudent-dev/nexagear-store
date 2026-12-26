@@ -63,7 +63,14 @@ def create_product(
 ):
     product = Product(**data.model_dump())
     db.add(product)
-    db.commit()
+    try:
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="اطلاعات محصول معتبر نیست",
+        )
     db.refresh(product)
     return product
 

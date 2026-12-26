@@ -1,5 +1,6 @@
 from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, joinedload
 
 from app.auth import get_current_user, require_admin
@@ -57,7 +58,14 @@ def create_order(
         status="pending",
     )
     db.add(order)
-    db.commit()
+    try:
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="محصول مورد نظر یافت نشد",
+        )
     db.refresh(order)
     order.product = product
     return order_to_dict(order)
@@ -111,6 +119,13 @@ def update_order_status(
             detail="سفارش مورد نظر یافت نشد",
         )
     order.status = data.status
-    db.commit()
+    try:
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="تغییر وضعیت سفارش ممکن نیست",
+        )
     db.refresh(order)
     return admin_order_to_dict(order)
