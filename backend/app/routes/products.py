@@ -1,5 +1,6 @@
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy import func, or_, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.auth import require_admin
@@ -12,7 +13,7 @@ router = APIRouter(prefix="/api/products", tags=["products"])
 
 @router.get("", response_model=list[ProductResponse])
 def list_products(
-    search: str | None = Query(default=None),
+    search: str | None = Query(default=None, max_length=100),
     category: str | None = Query(default=None),
     db: Session = Depends(get_db),
 ):
@@ -25,11 +26,18 @@ def list_products(
     if category is not None:
         query = query.where(Product.category == category)
     if search:
-        pattern = f"%{search.strip().lower()}%"
+        term = (
+            search.strip()
+            .lower()
+            .replace("\\", "\\\\")
+            .replace("%", "\\%")
+            .replace("_", "\\_")
+        )
+        pattern = f"%{term}%"
         query = query.where(
             or_(
-                func.lower(Product.title).like(pattern),
-                func.lower(Product.description).like(pattern),
+                func.lower(Product.title).like(pattern, escape="\\"),
+                func.lower(Product.description).like(pattern, escape="\\"),
             )
         )
     query = query.order_by(Product.created_at.desc(), Product.id.desc())
@@ -81,5 +89,12 @@ def delete_product(
             detail="این محصول دارای سفارش ثبت‌شده است و قابل حذف نیست",
         )
     db.delete(product)
-    db.commit()
+    try:
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="این محصول دارای سفارش ثبت‌شده است و قابل حذف نیست",
+        )
     return {"message": "محصول با موفقیت حذف شد"}

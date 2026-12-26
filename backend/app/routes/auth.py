@@ -1,12 +1,14 @@
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Request, status
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.auth import (
+    check_auth_rate_limit,
     create_access_token,
     get_current_user,
     hash_password,
+    verify_dummy_password,
     verify_password,
 )
 from app.database import get_db
@@ -19,7 +21,8 @@ router = APIRouter(prefix="/api/auth", tags=["auth"])
 @router.post(
     "/register", response_model=UserResponse, status_code=status.HTTP_201_CREATED
 )
-def register(data: RegisterRequest, db: Session = Depends(get_db)):
+def register(data: RegisterRequest, request: Request, db: Session = Depends(get_db)):
+    check_auth_rate_limit(request, "register", data.email)
     existing = db.scalar(select(User).where(User.email == data.email))
     if existing is not None:
         raise HTTPException(
@@ -46,9 +49,16 @@ def register(data: RegisterRequest, db: Session = Depends(get_db)):
 
 
 @router.post("/login", response_model=LoginResponse)
-def login(data: LoginRequest, db: Session = Depends(get_db)):
+def login(data: LoginRequest, request: Request, db: Session = Depends(get_db)):
+    check_auth_rate_limit(request, "login", data.email)
     user = db.scalar(select(User).where(User.email == data.email))
-    if user is None or not verify_password(data.password, user.password_hash):
+    if user is None:
+        verify_dummy_password(data.password)
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="ایمیل یا رمز عبور اشتباه است",
+        )
+    if not verify_password(data.password, user.password_hash):
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="ایمیل یا رمز عبور اشتباه است",
