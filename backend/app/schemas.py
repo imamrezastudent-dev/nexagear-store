@@ -8,6 +8,12 @@ OrderStatus = Literal["pending", "confirmed", "canceled"]
 Role = Literal["user", "admin"]
 
 
+def check_password_bytes(value: str) -> str:
+    if len(value.encode("utf-8")) > 72:
+        raise ValueError("رمز عبور بیش از حد طولانی است")
+    return value
+
+
 class RegisterRequest(BaseModel):
     name: str = Field(min_length=2, max_length=100)
     email: EmailStr = Field(max_length=150)
@@ -23,6 +29,11 @@ class RegisterRequest(BaseModel):
     def clean_email(cls, value):
         return value.strip().lower() if isinstance(value, str) else value
 
+    @field_validator("password")
+    @classmethod
+    def check_password(cls, value: str) -> str:
+        return check_password_bytes(value)
+
 
 class LoginRequest(BaseModel):
     email: EmailStr = Field(max_length=150)
@@ -32,6 +43,11 @@ class LoginRequest(BaseModel):
     @classmethod
     def clean_email(cls, value):
         return value.strip().lower() if isinstance(value, str) else value
+
+    @field_validator("password")
+    @classmethod
+    def check_password(cls, value: str) -> str:
+        return check_password_bytes(value)
 
 
 class UserResponse(BaseModel):

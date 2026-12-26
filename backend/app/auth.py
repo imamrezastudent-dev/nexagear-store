@@ -70,7 +70,10 @@ def verify_password(password: str, password_hash: str) -> bool:
 
 
 def verify_dummy_password(password: str) -> None:
-    bcrypt.checkpw(password.encode("utf-8"), _dummy_hash)
+    try:
+        bcrypt.checkpw(password.encode("utf-8"), _dummy_hash)
+    except ValueError:
+        return
 
 
 def create_access_token(user: User) -> str:
@@ -93,8 +96,13 @@ def get_current_user(
         )
     try:
         payload = jwt.decode(
-            credentials.credentials, JWT_SECRET, algorithms=[JWT_ALGORITHM]
+            credentials.credentials,
+            JWT_SECRET,
+            algorithms=[JWT_ALGORITHM],
+            options={"require": ["exp", "sub"]},
         )
+        if not isinstance(payload["sub"], str) or not payload["sub"].isdigit():
+            raise ValueError("invalid subject")
         user_id = int(payload["sub"])
     except (InvalidTokenError, KeyError, TypeError, ValueError):
         raise HTTPException(
