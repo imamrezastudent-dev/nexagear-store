@@ -1,4 +1,4 @@
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
 from sqlalchemy import func, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
@@ -9,6 +9,44 @@ from app.models import CATEGORIES, Order, Product, User
 from app.schemas import MessageResponse, ProductCreate, ProductResponse
 
 router = APIRouter(prefix="/api/products", tags=["products"])
+MAX_ID = 4294967295
+
+
+def normalize_search(value: str) -> str:
+    return (
+        value.strip()
+        .lower()
+        .replace("ي", "ی")
+        .replace("ك", "ک")
+        .replace("ى", "ی")
+        .replace("ة", "ه")
+        .replace("\u200c", "")
+        .replace(" ", "")
+    )
+
+
+def normalized_column(column):
+    return func.replace(
+        func.replace(
+            func.replace(
+                func.replace(
+                    func.replace(func.lower(column), "ي", "ی"),
+                    "ك",
+                    "ک",
+                ),
+                "ى",
+                "ی",
+            ),
+            "ة",
+            "ه",
+        ),
+        "\u200c",
+        "",
+    )
+
+
+def compact_column(column):
+    return func.replace(normalized_column(column), " ", "")
 
 
 @router.get("", response_model=list[ProductResponse])
@@ -25,28 +63,28 @@ def list_products(
     query = select(Product)
     if category is not None:
         query = query.where(Product.category == category)
-    if search:
-        term = (
-            search.strip()
-            .lower()
-            .replace("\\", "\\\\")
-            .replace("%", "\\%")
-            .replace("_", "\\_")
-        )
+    term = normalize_search(search) if search else ""
+    if term:
+        term = term.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
         pattern = f"%{term}%"
         query = query.where(
             or_(
-                func.lower(Product.title).like(pattern, escape="\\"),
-                func.lower(Product.description).like(pattern, escape="\\"),
+                compact_column(Product.title).like(pattern, escape="\\"),
+                compact_column(Product.description).like(pattern, escape="\\"),
             )
         )
     query = query.order_by(Product.created_at.desc(), Product.id.desc())
     return db.scalars(query).all()
 
 
+@router.head("")
+def head_products():
+    return Response(status_code=200)
+
+
 @router.get("/{product_id}", response_model=ProductResponse)
 def get_product(product_id: int, db: Session = Depends(get_db)):
-    product = db.get(Product, product_id)
+    product = db.get(Product, product_id) if 1 <= product_id <= MAX_ID else None
     if product is None:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
@@ -81,7 +119,7 @@ def delete_product(
     db: Session = Depends(get_db),
     admin: User = Depends(require_admin),
 ):
-    product = db.get(Product, product_id)
+    product = db.get(Product, product_id) if 1 <= product_id <= MAX_ID else None
     if product is None:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,

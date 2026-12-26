@@ -5,9 +5,11 @@ from sqlalchemy.orm import Session
 
 from app.auth import (
     check_auth_rate_limit,
+    clear_auth_failures,
     create_access_token,
     get_current_user,
     hash_password,
+    record_auth_failure,
     verify_dummy_password,
     verify_password,
 )
@@ -25,6 +27,7 @@ def register(data: RegisterRequest, request: Request, db: Session = Depends(get_
     check_auth_rate_limit(request, "register", data.email)
     existing = db.scalar(select(User).where(User.email == data.email))
     if existing is not None:
+        record_auth_failure(request, "register", data.email)
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="این ایمیل قبلاً ثبت شده است",
@@ -40,10 +43,12 @@ def register(data: RegisterRequest, request: Request, db: Session = Depends(get_
         db.commit()
     except IntegrityError:
         db.rollback()
+        record_auth_failure(request, "register", data.email)
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="این ایمیل قبلاً ثبت شده است",
         )
+    clear_auth_failures(request, "register", data.email)
     db.refresh(user)
     return user
 
@@ -51,18 +56,24 @@ def register(data: RegisterRequest, request: Request, db: Session = Depends(get_
 @router.post("/login", response_model=LoginResponse)
 def login(data: LoginRequest, request: Request, db: Session = Depends(get_db)):
     check_auth_rate_limit(request, "login", data.email)
-    user = db.scalar(select(User).where(User.email == data.email))
+    try:
+        user = db.scalar(select(User).where(User.email == data.email))
+    except LookupError:
+        user = None
     if user is None:
         verify_dummy_password(data.password)
+        record_auth_failure(request, "login", data.email)
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="ایمیل یا رمز عبور اشتباه است",
         )
     if not verify_password(data.password, user.password_hash):
+        record_auth_failure(request, "login", data.email)
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="ایمیل یا رمز عبور اشتباه است",
         )
+    clear_auth_failures(request, "login", data.email)
     return {
         "access_token": create_access_token(user),
         "token_type": "bearer",
