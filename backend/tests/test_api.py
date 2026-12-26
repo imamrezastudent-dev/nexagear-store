@@ -1,10 +1,17 @@
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+os.environ.setdefault("JWT_SECRET", "test-secret-for-nexagear-backend-tests")
+
 import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
-from app.auth import hash_password
+from app.auth import auth_rate_limiter, hash_password
 from app.database import Base, get_db
 from app.main import app
 from app.models import Product, User
@@ -31,6 +38,7 @@ client = TestClient(app)
 
 @pytest.fixture(autouse=True)
 def setup_db():
+    auth_rate_limiter.reset()
     Base.metadata.drop_all(bind=engine)
     Base.metadata.create_all(bind=engine)
     db = TestingSession()
@@ -265,3 +273,113 @@ def test_validation_errors():
         headers=auth_header(),
     )
     assert response.status_code == 422
+
+
+def test_login_rate_limit():
+    register()
+    for _ in range(10):
+        assert login("ali@test.ir", "Wrong123").status_code == 401
+    response = login("ali@test.ir", "Wrong123")
+    assert response.status_code == 429
+    assert "تلاش" in response.json()["detail"]
+
+
+def test_security_and_cache_headers():
+    response = client.get("/api/products")
+    assert response.headers["x-content-type-options"] == "nosniff"
+    assert response.headers["referrer-policy"] == "no-referrer"
+    assert response.headers["x-frame-options"] == "DENY"
+    assert response.headers["cache-control"] == (
+        "public, max-age=60, stale-while-revalidate=300"
+    )
+
+    response = client.get("/api/products/1")
+    assert response.headers["cache-control"].startswith("public")
+
+    register()
+    response = client.get("/api/auth/me", headers=auth_header())
+    assert response.headers["cache-control"] == "no-store"
+    response = client.get("/api/orders/my", headers=auth_header())
+    assert response.headers["cache-control"] == "no-store"
+
+
+def test_search_escapes_like_wildcards():
+    response = client.get("/api/products", params={"search": "%"})
+    assert response.status_code == 200
+    assert response.json() == []
+    response = client.get("/api/products", params={"search": "_"})
+    assert response.json() == []
+    response = client.get("/api/products", params={"search": "x" * 101})
+    assert response.status_code == 422
+
+
+def test_product_input_caps():
+    payload = {
+        "title": "هدفون گیمینگ",
+        "description": "هدفون با میکروفون جدا شونده و صدای واضح",
+        "price": 10**15 + 1,
+        "category": "headphone",
+        "image_url": "https://example.com/headphone.webp",
+    }
+    response = client.post("/api/products", json=payload, headers=admin_header())
+    assert response.status_code == 422
+
+    payload["price"] = 4900000
+    payload["description"] = "توضیح " * 1000
+    response = client.post("/api/products", json=payload, headers=admin_header())
+    assert response.status_code == 422
+
+    payload["description"] = "هدفون با میکروفون جدا شونده و صدای واضح"
+    payload["title"] = "   ab   "
+    response = client.post("/api/products", json=payload, headers=admin_header())
+    assert response.status_code == 422
+
+
+def test_body_size_limit():
+    response = client.post(
+        "/api/auth/register",
+        content=b"x" * (1024 * 1024 + 1),
+        headers={"Content-Type": "application/json"},
+    )
+    assert response.status_code == 413
+
+
+def run_import(env_extra):
+    env = dict(os.environ)
+    env.pop("JWT_SECRET", None)
+    env.update(env_extra)
+    return subprocess.run(
+        [sys.executable, "-c", "import app.config"],
+        cwd=Path(__file__).resolve().parents[1],
+        env=env,
+        capture_output=True,
+        check=False,
+        text=True,
+    )
+
+
+def test_jwt_secret_required():
+    assert run_import({}).returncode != 0
+    placeholder = {"JWT_SECRET": "change_this_to_a_long_random_secret_key"}
+    assert run_import(placeholder).returncode != 0
+    assert run_import({"JWT_SECRET": "a-real-test-secret-value"}).returncode == 0
+
+
+def test_docs_disabled_in_production():
+    env = dict(os.environ)
+    env["JWT_SECRET"] = "a-real-test-secret-value"
+    env["ENVIRONMENT"] = "production"
+    result = subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            "from app.main import app; print(app.docs_url, app.openapi_url)",
+        ],
+        cwd=Path(__file__).resolve().parents[1],
+        env=env,
+        capture_output=True,
+        check=False,
+        text=True,
+    )
+    assert result.returncode == 0
+    assert result.stdout.strip() == "None None"
